@@ -1,3 +1,5 @@
+from collections import Counter
+
 import numpy as np
 from scipy.spatial import distance
 from sklearn.neighbors import kneighbors_graph
@@ -89,6 +91,74 @@ def set_cover(universe, subsets,limit = None):
         if compt==limit:
             break
     return cover
+
+def swap_iteration(universe, subsets, limit, clusters):
+    if limit < 1:
+        raise ValueError("limit must be positive")
+    non_empty = [c for c in clusters if c]
+    if not non_empty:
+        raise ValueError("at least one nonempty cluster is required")
+    cover = set_cover(universe, subsets, limit)
+    if cover is None:
+        raise ValueError("neighborhoods do not cover the universe")
+    cluster_sets = [set(c) for c in non_empty]
+    elem_to_c = {e: idx for idx, bc in enumerate(cluster_sets) for e in bc}
+    sel = [[] for _ in cluster_sets]
+    for s in cover:
+        if s:
+            sel[elem_to_c[next(iter(s))]].append(s)
+    cov_c = [set().union(*ss) if ss else set() for ss in sel]
+    n = len(universe)
+    cur_total = sum(len(c) for c in cov_c)
+    base_total = cur_total
+    cur_min = min(len(cov_c[c]) / len(cluster_sets[c]) for c in range(len(cluster_sets)))
+    trace = [(0, cur_total / n, cur_min, [s for ss in sel for s in ss])]
+    step = 0
+    while True:
+        min_rate, w = min((len(cov_c[c]) / len(cluster_sets[c]), c) for c in range(len(cluster_sets)))
+        if len(cov_c[w]) == len(cluster_sets[w]):
+            break
+        add_s = max((subsets[i] for i in non_empty[w]), key=lambda s: len(s - cov_c[w]))
+        gain = len(add_s - cov_c[w])
+        if gain == 0:
+            break
+        best = None
+        for d, selected in enumerate(sel):
+            if d == w or len(selected) < 2:
+                continue
+            multiplicity = Counter(e for neighborhood in selected for e in neighborhood)
+            for idx, neighborhood in enumerate(selected):
+                loss = sum(multiplicity[e] == 1 for e in neighborhood)
+                new_rate_d = (len(cov_c[d]) - loss) / len(cluster_sets[d])
+                if new_rate_d <= min_rate:
+                    continue
+                # Prefer the later point on an otherwise identical tie.
+                key = (loss, -new_rate_d, d, -idx)
+                if best is None or key < best[0]:
+                    best = (key, d, idx, loss)
+        if best is None:
+            break
+        _, d, idx, loss = best
+        sel[d].pop(idx)
+        new_cov_d = set().union(*sel[d])
+        cov_c[d] = new_cov_d
+        sel[w].append(add_s)
+        cov_c[w] = cov_c[w] | add_s
+        cur_total += gain - loss
+        step += 1
+        cur_min = min(len(cov_c[c]) / len(cluster_sets[c]) for c in range(len(cluster_sets)))
+        trace.append((step, cur_total / n, cur_min, [s for ss in sel for s in ss]))
+    candidates = trace
+    if limit >= len(cluster_sets):
+        candidates = [r for r in trace if r[2] > 0]
+        if not candidates:
+            raise RuntimeError("Swap trace did not find a fully represented solution")
+    max_min = max(r[2] for r in trace)
+    selected_step, _, _, cover = min(
+        candidates, key=lambda r: math.hypot(base_total / n - r[1], max_min - r[2])
+    )
+    return cover, trace, selected_step
+
 
 '''Create sets from the k-Nearest graph. This is referenced as
 N in Davidson et al 2020'''
